@@ -1,6 +1,6 @@
-# Research: static pages and site theming for the `log` type
+# Research: static pages and site theming for `log`, plus metadata and CI fixes for all types
 
-**Status:** Draft
+**Status:** In Progress
 **Date:** 2026-11-29
 **Owner:** Project owner
 
@@ -22,40 +22,53 @@ gives the "real driving use case" bar from
 [003-post-ga-feature-backlog.md](003-post-ga-feature-backlog.md).
 
 - **Goal:** a `log` site can ship static pages with no client JavaScript, take
-  its colours (light and dark) from `site.yaml`, load one author-owned
-  stylesheet, and give every page a description and canonical URL. All of it
-  stays inside the `biblio-cli` lifecycle (`new`, `dev`, `build`, `update`).
-- **In scope:**
-  - A `site.yaml` switch for static output (no hydration) on the `log` type.
-  - A static home page for `log` when hydration is off: the full entry list,
-    plus prerendered tag and project pages in place of the JS filter form.
-  - Colour overrides in `site.yaml`, light and optional dark, regenerated
-    into `tokens.css` on `dev` and `build`. This follows quarterly's
-    `typesetting:` pattern.
+  its colours (light and dark) from `site.yaml`, and load one author-owned
+  stylesheet. Every site, of any type, gets a page description and canonical
+  URL, and can opt out of the GitHub Actions deploy workflow. All of it stays
+  inside the `biblio-cli` lifecycle (`new`, `dev`, `build`, `update`).
+- **In scope, all four types** (`profile`, `log`, `docs`, `quarterly`), as
+  general fixes in the way #215's titles were:
+  - `site.yaml` `url:` (the site origin), pre-filled by `new --domain`.
+  - Page description, canonical URL and image-gated share tags.
+  - `site.yaml` `ci: github | none` for the deploy workflow.
+  - Drop the `text/markdown` alternate link when `mcp_enabled: false`.
+- **In scope, `log` only** (features with a driving need on `log` only):
+  - `site.yaml` `hydrate: false` for static output with no hydration.
+  - A static home page when hydration is off: the full entry list, plus
+    prerendered tag and project pages in place of the JS filter form.
+  - `site.yaml` `colors:` (light, optional `dark:`), validated for WCAG AA
+    contrast and regenerated into `tokens.css` on `dev` and `build`. This
+    follows quarterly's `typesetting:` pattern.
   - An author-owned stylesheet, `public/site.css`, linked after `tokens.css`
     and not tracked by `update`.
-  - Page description, canonical URL and conditional share tags.
-  - Drop the `text/markdown` alternate link when `mcp_enabled: false`.
   - Regenerate the `log` template's out-of-sync `package-lock.json`.
 - **Out of scope:**
-  - Other site types. They can adopt the same `site.yaml` keys later, each
-    with its own driving need (Principle I).
+  - `hydrate`, `colors` and `site.css` for `profile`, `docs` and `quarterly`.
+    Each adopts them when a real site needs them (Principle I).
   - Client-side search, comments and analytics.
   - Changing the MCP surface. With MCP on, nothing here changes `/mcp` or
     content negotiation.
-  - The deploy workflow. Pinning is #218. Skipping the workflow for sites
-    deployed through Cloudflare Workers Builds is an open question.
+  - Pinning the CLI version in `deploy.yml`, which stays with #218.
 - **Success criteria:**
   - With hydration off, every prerendered page has **zero `<script>` and
     `modulepreload` tags**, and `dist/client` holds no JavaScript.
   - Each post body appears only in its own page's HTML, not in any shared
     asset.
   - With hydration on (the default), output is unchanged from today.
+  - With `hydrate: false`, `/tags/`, `/tags/<tag>/`, `/projects/` and
+    `/projects/<project>/` are prerendered from the index, and a content
+    folder that clashes with those paths fails validation.
   - `tokens.css` carries the `site.yaml` colours, with a
     `prefers-color-scheme: dark` block when dark values are given. With no
     overrides it is unchanged.
-  - Every page has a unique `<title>` (already true since #215), a
-    `<meta name="description">` and an absolute canonical link.
+  - Validation fails when an override's `fg`, `muted` or `accent` is under
+    4.5:1 against its mode's `bg`, naming the pair and the ratio.
+  - On every site type, every page has a unique `<title>` (already true
+    since #215), a `<meta name="description">` and an absolute canonical
+    link built from `site.yaml` `url`. Validation warns when `url` doesn't
+    match the custom domain in `wrangler.jsonc`.
+  - With `ci: none`, `new` writes no `.github/workflows/deploy.yml`, and
+    `update` neither restores it nor reports a conflict for it.
   - `npm ci` succeeds on a fresh `log` scaffold.
 - **Non-goals:** a CSS framework, a theme marketplace, MDX, a general
   "theme from any file" feature, or configuration beyond these keys.
@@ -110,7 +123,7 @@ Prerendered HTML is 0.7–1.6 KB per page.
 | Separate static renderer (`react-dom/server` script) | Static pages | MIT | Stable | Active | Poor | A second rendering path beside React Router. Rejected (Principle II). |
 | `internal/theme` override resolver | Colour overrides | n/a | Shipped (quarterly) | Owned | Good | Reuse the `typesetting` pattern. |
 
-- **Selected (proposed):** `ssr: true` + `prerender` with `<Scripts/>`
+- **Selected:** `ssr: true` + `prerender` with `<Scripts/>`
   rendered only when hydration is on. `biblio-cli build` then prunes
   `dist/client/assets/*.js` that no prerendered page references.
 - **Rejected (with reason):** a separate renderer (two pipelines). Stripping
@@ -124,7 +137,7 @@ Prerendered HTML is 0.7–1.6 KB per page.
 - **Candidate patterns:** progressive enhancement (static HTML first, opt-in
   hydration); build-time page generation for filters (tag and project pages)
   instead of client state.
-- **Selected pattern(s) (proposed):**
+- **Selected pattern(s)** (confirmed 2026-11-29):
   - **`site.yaml`: `hydrate: false`** (default `true`, so existing sites
     don't change). `root.tsx` reads it from `content-index.json`. The index's
     `site` object (`internal/index`, `SiteMeta`) carries `name` and
@@ -133,29 +146,43 @@ Prerendered HTML is 0.7–1.6 KB per page.
     `ssr: true` for prerendering. `biblio-cli build` prunes unreferenced
     client JS.
   - **Static `log` home:** with `hydrate: false`, the home route renders the
-    full list, newest first, with no form. `prerender()` adds `/tags/<tag>/`
-    and `/projects/<project>/` pages, derived from the index (no
-    registration step, as today). The filter logic stays in
-    `app/content/filters.ts`, shared with the MCP tools.
-  - **`site.yaml`: `colors:` block** (proposed name): `bg`, `fg`, `accent`,
-    `muted`, each a hex value, plus an optional `dark:` sub-block with the
-    same keys. Go resolves it over the preset, as `typesetting.Resolve`
-    does, and writes `:root { … }` plus
-    `@media (prefers-color-scheme: dark) { :root { … } }`. Validation (hex
-    format, the same keys in both modes) happens in Go at `site.yaml`
-    validation.
+    full list, newest first, with no form. `prerender()` adds `/tags/` and
+    `/projects/` (index pages with entry counts) and `/tags/<tag>/` and
+    `/projects/<project>/` (entries, newest first), derived from the index
+    (no registration step, as today). The filter logic stays in
+    `app/content/filters.ts`, shared with the MCP tools. Go validation
+    rejects content under `content/tags/` or `content/projects/`, whose slugs
+    would clash. On the driving site, `project` is the app, so each app gets
+    a stable URL for its news.
+  - **`site.yaml`: `colors:` block**: `bg`, `fg`, `accent`, `muted`, each a
+    hex value, plus an optional `dark:` sub-block with the same keys (one
+    level of nesting, like `typesetting:`). Go resolves it over the preset,
+    as `typesetting.Resolve` does, and writes `:root { … }` plus
+    `@media (prefers-color-scheme: dark) { :root { … } }`. Validation in Go
+    at `site.yaml` validation checks hex format and the same keys in both
+    modes. It also **fails** when `fg`, `muted` or `accent` is under WCAG AA
+    (4.5:1) against that mode's `bg`. The contrast maths is a few lines of
+    Go with no dependency.
   - **`public/site.css`:** linked from `root.tsx` after `tokens.css`.
     Created empty by `new`, **not** in the scaffold manifest, so `update`
     never touches it. For blog.raindrop.blue, its own build writes the shared
     design-system CSS there.
-  - **Page metadata:** `meta` exports add `description` (entry
+  - **Page metadata (all types):** `meta` exports add `description` (entry
     `description`, falling back to the first paragraph's plain text, then
     the site description) and a canonical link built from the site's origin
-    and the route. The origin isn't in the index today: `new --domain` writes
-    it only to `wrangler.jsonc`. `SiteMeta` gains it, read from `site.yaml`
-    (new `url` key, pre-filled by `new`) or from `wrangler.jsonc` (see Open
-    Questions). `og:*` tags are written only when an entry declares an
-    image.
+    and the route. `og:*` tags are written only when an entry declares an
+    image. The origin comes from a new **`site.yaml` `url:`** key, pre-filled
+    by `new --domain`, validated as an absolute `https://` origin and carried
+    into `SiteMeta`. Validation warns, without failing, when it differs from
+    the custom-domain route in `wrangler.jsonc`, so the two can't drift
+    silently.
+  - **Deploy workflow (all types):** `site.yaml` **`ci: github | none`**,
+    default `github` (today's behaviour). `new --ci` pre-fills it, and the
+    TUI asks. With `none`, `new` writes no `.github/workflows/deploy.yml`,
+    and `update` treats the file as not part of this site: it doesn't
+    restore it, and removes a previously scaffolded copy that is unchanged
+    from the manifest. Sites that deploy through Cloudflare Workers Builds
+    set `none`.
 - **Tradeoffs:**
   - `hydrate: false` gives up client-side navigation and the live filter
     form. Plain links are full page loads, which are fast at about 1 KB of
@@ -163,15 +190,19 @@ Prerendered HTML is 0.7–1.6 KB per page.
   - A `colors:` block covers the colour tokens. Fonts already exist as
     preset tokens; a font override can follow quarterly's keys if needed.
 - **Integration points:** `internal/content` (`site.yaml` schema and
-  validation), `internal/theme` (resolver and `tokens.css` writer),
-  `internal/cli/build.go` and `dev.go` (regenerate `tokens.css`; prune JS),
-  `internal/scaffold` (create `public/site.css`; manifest exclusion),
-  `templates/site/log/app/root.tsx`, `routes/home.tsx`, `routes/detail.tsx`
-  and `react-router.config.ts`.
-- **Data model implications:** `site.yaml` gains `hydrate` (bool),
-  `colors` (map, optional `dark`) and possibly `url` (site origin). Entries gain an optional `description`
-  (string) and `image` (path) for metadata. `content-index.json` carries the
-  new site fields through.
+  validation, contrast check, `url`/`wrangler.jsonc` cross-check),
+  `internal/theme` (resolver and `tokens.css` writer), `internal/cli/build.go`
+  and `dev.go` (regenerate `tokens.css`; prune JS), `internal/cli/new.go` and
+  the TUI (`--ci`, `url` pre-fill), `internal/scaffold` (create
+  `public/site.css`; manifest exclusion; skip `deploy.yml`),
+  `internal/migrate` (update honours `ci: none`), all four templates'
+  `root.tsx` and routes (`meta`, alternate link), and `log`'s `home.tsx`,
+  `routes.ts` and `react-router.config.ts`.
+- **Data model implications:** `site.yaml` gains `url` (origin) and `ci`
+  (`github` | `none`) on all types, and `hydrate` (bool) and `colors` (map,
+  optional `dark`) on `log`. Entries gain an optional `description` (string)
+  and `image` (path) for metadata. `content-index.json`'s `site` object
+  carries `url` and `hydrate` through.
 
 ## Existing Codebase Evaluation
 
@@ -223,41 +254,78 @@ Prerendered HTML is 0.7–1.6 KB per page.
 | A future React Router version starts requiring `<Scripts/>` with `ssr: true` + prerender | Low | High | Integration test builds a `hydrate: false` site and asserts zero scripts; pin React Router in the template | Project owner |
 | `ssr: true` leaves server output that someone deploys by mistake | Low | Low | `wrangler.jsonc` already serves only `dist/client`; the build may skip or delete `dist/server` | Project owner |
 | `update` conflicts on `root.tsx` for sites that customised it | Medium | Medium | The point of `site.css` and `site.yaml` keys is that sites no longer need to customise tracked files | Project owner |
-| Colour overrides that fail contrast | Medium | Medium | Out of scope for biblio. The raindrop.blue brand build enforces WCAG AA before writing values. A contrast check in Go is an open question. | Project owner |
+| Colour overrides that fail contrast | Medium | Medium | Go validation fails below WCAG AA (4.5:1) for `fg`, `muted` and `accent` against `bg`, in each mode | Project owner |
+| `ci: none` removes a workflow the author had customised | Low | Medium | `update` removes `deploy.yml` only when it is unchanged from the manifest; a modified copy is reported, not deleted | Project owner |
 
 ## Open Questions
 
-- [ ] Key names: `hydrate` vs `static`; `colors` vs a `theme:` block. — owner
-- [ ] Should `biblio-cli build` check contrast for `colors` overrides (WCAG AA), or leave that to the author? — owner
-- [ ] Tag and project page URLs: `/tags/<tag>/` and `/projects/<project>/`, or query-free list sections on the home page only? — owner
-- [ ] For sites deployed through Cloudflare Workers Builds (Git-connected), should `new` offer to skip `.github/workflows/deploy.yml`? Related to #218. — owner
-- [ ] Canonical origin: a new `site.yaml` `url` key (pre-filled by `new --domain`), or derived in Go from `wrangler.jsonc`'s custom-domain route? — owner
-- [ ] Do `profile` and `docs` adopt `hydrate` and `colors` in the same release, or only when a site needs them? — owner
+All six were resolved by the project owner on 2026-11-29 (see Decision Log).
+
+- [x] Key names → `hydrate: false`; `colors:` with a `dark:` sub-block.
+- [x] Contrast for `colors` overrides → checked in Go; validation fails below WCAG AA.
+- [x] Tag and project pages → `/tags/`, `/tags/<tag>/`, `/projects/`, `/projects/<project>/`, prerendered.
+- [x] Deploy workflow for Workers Builds sites → `site.yaml` `ci: github | none`.
+- [x] Canonical origin → new `site.yaml` `url:` key, pre-filled by `new --domain`, with a warning when it differs from `wrangler.jsonc`.
+- [x] Other site types → general fixes (`url` + metadata, `ci:`, alternate link) on all four types; `hydrate`, `colors`, `site.css` and tag/project pages on `log` only.
+
+Still open:
+
+- [ ] Whether the build should skip or delete `dist/server` when `hydrate: false` (harmless but unused). Can be settled in the spec. — owner
 
 ## Decision Log
 
-- **2026-11-29** — *Proposed:* add a `hydrate` switch (default on) to the
-  `log` type; off means prerendered pages with no client JS. — The pages are
-  already complete without hydration (prototype). The driving site needs
-  zero JS. — Awaiting project owner
-- **2026-11-29** — *Proposed:* implement it with React Router `ssr: true` +
+- **2026-11-29** — Add a `hydrate` switch (default on) to the `log` type; off
+  means prerendered pages with no client JS. — The pages are already complete
+  without hydration (prototype). The driving site needs zero JS. — Project
+  owner (open-questions review)
+- **2026-11-29** — Implement it with React Router `ssr: true` +
   `prerender`, `<Scripts/>` rendered only when hydrating, and the build
   pruning unreferenced client JS. — Configures the framework rather than
   rewriting its output; the `ssr: false` route fails the build (prototype). —
-  Awaiting project owner
-- **2026-11-29** — *Proposed:* colour overrides (light and optional dark) in
-  `site.yaml`, resolved in Go and written to `tokens.css` on `dev`/`build`.
-  — Follows quarterly's typesetting pattern; keeps theming in Go
-  (Principle II). — Awaiting project owner
-- **2026-11-29** — *Proposed:* an untracked, author-owned `public/site.css`
-  linked after `tokens.css`. — Lets a site add styles without editing
-  tracked files, so `update` stays conflict-free. — Awaiting project owner
-- **2026-11-29** — *Proposed:* page description, canonical link and
-  image-gated share tags through `meta` exports. — Completes #215's metadata
-  work. — Awaiting project owner
-- **2026-11-29** — *Proposed:* drop the `text/markdown` alternate link when
-  `mcp_enabled: false`, and regenerate `log`'s `package-lock.json`. — Bug
-  fixes found while measuring. — Awaiting project owner
+  Project owner
+- **2026-11-29** — Colour overrides (light and optional dark) in
+  `site.yaml`, resolved in Go and written to `tokens.css` on `dev`/`build`
+  (`log` only). — Follows quarterly's typesetting pattern; keeps theming in
+  Go (Principle II). — Project owner (open-questions review)
+- **2026-11-29** — An untracked, author-owned `public/site.css` linked after
+  `tokens.css` (`log` only). — Lets a site add styles without editing
+  tracked files, so `update` stays conflict-free. — Project owner
+  (open-questions review)
+- **2026-11-29** — Page description, canonical link and image-gated share
+  tags through `meta` exports, on all four types. — Completes #215's
+  metadata work, which also covered every type. — Project owner
+  (open-questions review)
+- **2026-11-29** — Drop the `text/markdown` alternate link when
+  `mcp_enabled: false` (all types), and regenerate `log`'s
+  `package-lock.json`. — Bug fixes found while measuring. — Project owner
+  (open-questions review)
+- **2026-11-29** — Key names: `hydrate: false`, and `colors:` with a `dark:`
+  sub-block. — `hydrate` names exactly what changes (every biblio page is
+  already static); `colors:` mirrors `typesetting:` with one level of
+  nesting. — Project owner
+- **2026-11-29** — Validate `colors` overrides for WCAG AA (4.5:1: `fg`,
+  `muted`, `accent` against `bg`, per mode), and fail validation below it. —
+  No site ships unreadable colours by accident; a small Go check with no
+  dependency. — Project owner
+- **2026-11-29** — With `hydrate: false`, prerender `/tags/`,
+  `/tags/<tag>/`, `/projects/` and `/projects/<project>/`, and reject
+  clashing content folders. — Replaces the JS filter form with stable URLs;
+  per-project pages give each app its own news page on the driving site. —
+  Project owner
+- **2026-11-29** — The canonical origin comes from a new `site.yaml` `url:`
+  key, pre-filled by `new --domain`, with a validation warning when it
+  differs from `wrangler.jsonc`. — Site facts stay in `site.yaml`; the
+  cross-check stops silent drift. — Project owner
+- **2026-11-29** — `site.yaml` `ci: github | none` on all types. With
+  `none`, `new` writes no deploy workflow and `update` neither restores it
+  nor conflicts on it (an unchanged copy is removed, a modified one
+  reported). — Sites deployed through Cloudflare Workers Builds must not
+  also deploy from GitHub Actions. Pinning stays with #218. — Project owner
+- **2026-11-29** — Scope by kind: general fixes (`url` + metadata, `ci:`,
+  alternate link) on all four types; `hydrate`, `colors`, `site.css` and
+  tag/project pages on `log` only. — Every type has the metadata and CI
+  gaps; only `log` has a site needing the features (Principle I). — Project
+  owner
 
 ## References
 
